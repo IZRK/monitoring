@@ -134,6 +134,13 @@
               </div>
             </div>
 
+            <div v-if="!controller.error && (controller.storageIssues.length || controller.storageErrors.length)" class="hardware-storage-issues">
+              <div v-for="issue in controller.storageIssues" :key="`${issue.id}-${issue.message}`" class="storage-issue" :class="`storage-issue--${issue.severity}`">
+                {{ issue.severity === 'critical' ? '🚨' : '⚠️' }} {{ issue.message }}
+              </div>
+              <div v-for="error in controller.storageErrors" :key="error" class="storage-issue">{{ error }}</div>
+            </div>
+
             <div class="xclarity-card__footer">
               <span>{{ controller.problemCount }} warning/critical event{{ controller.problemCount === 1 ? '' : 's' }}</span>
               <span>{{ controller.ageLabel }}</span>
@@ -1616,6 +1623,8 @@ export default {
         ageLabel: age === null ? 'no timestamp' : `${this.formatAge(age)} old`,
         error: error || (!row ? `Waiting for the first ${kind} report.` : stale ? 'Hardware telemetry is stale.' : null),
         health,
+        storageIssues: Array.isArray(raw.storage?.issues) ? raw.storage.issues : [],
+        storageErrors: Array.isArray(raw.storage?.errors) ? raw.storage.errors : [],
         events: problems.slice(0, 5),
         problemCount
       }
@@ -1969,6 +1978,12 @@ export default {
 .storage-issue--critical {
   color: #ff9f9f;
   font-weight: bold;
+}
+
+.hardware-storage-issues {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
 }
 
 .xclarity-grid.xclarity-grid--wide {
