@@ -26,6 +26,9 @@
 
     <q-page-container class="main-layout__container">
       <router-view />
+      <p class="site-credit">
+        Platform by <a href="https://kafol.net/" target="_blank" rel="noopener">Kafol.NET</a>
+      </p>
     </q-page-container>
   </q-layout>
 </template>
@@ -49,6 +52,18 @@ export default defineComponent({
 
 .main-layout__container {
   padding-top: 64px;
+}
+
+.site-credit {
+  margin: 0;
+  padding: 1rem 1.5rem 1.5rem;
+  text-align: center;
+  font-size: 0.75rem;
+  color: rgba(214, 228, 255, 0.45);
+}
+
+.site-credit a {
+  color: rgba(214, 228, 255, 0.7);
 }
 
 .command-bar {
