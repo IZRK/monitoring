@@ -244,6 +244,30 @@
                 </div>
               </div>
 
+              <div v-for="group in server.dockerGroups" :key="group.key" class="subpanel">
+                <div class="signal-list__row">
+                  <div class="subpanel__label">{{ group.hostname }} · {{ group.name || 'Docker containers' }}</div>
+                  <span class="signal-list__meta">{{ group.running }}/{{ group.checks.length }} RUNNING</span>
+                  <span class="state-dot" :class="`state-dot--${group.tone}`">
+                    <q-tooltip>{{ group.running }} of {{ group.checks.length }} monitored services running</q-tooltip>
+                  </span>
+                </div>
+                <div class="signal-list">
+                  <div v-for="check in group.checks" :key="check.key" class="signal-group">
+                    <div class="signal-list__row">
+                      <span class="signal-list__name">{{ check.name }}</span>
+                      <span class="signal-list__meta">{{ check.label }}</span>
+                      <span class="state-dot" :class="`state-dot--${check.tone}`">
+                        <q-tooltip>{{ check.tooltip }}</q-tooltip>
+                      </span>
+                    </div>
+                    <div v-if="check.dependencies.length" class="signal-list__row--detail">
+                      Depends on {{ check.dependencies.join(' · ') }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div v-if="server.websites.length" class="subpanel">
                 <div class="subpanel__label">Web probes</div>
                 <div class="signal-list">
@@ -711,6 +735,10 @@ export default {
             websites
           }
         })
+        const dockerGroups = [
+          ...this.buildDockerGroups(srv),
+          ...Object.values(srv.virt || {}).flatMap(virt => this.buildDockerGroups(virt))
+        ]
         const websites = (srv.web || []).map(site => this.buildWebsite(site))
 
         return {
@@ -721,6 +749,7 @@ export default {
           telemetry,
           uptime: hostStatus?.uptime?.val || 'No uptime data',
           virtuals,
+          dockerGroups,
           websites,
           tone: !pingUp ? 'down' : (telemetryEnabled ? telemetry.tone : 'up'),
           statusTooltip: this.serverTooltip(name, srv.hostname, pingUp, telemetry, telemetryEnabled)
@@ -913,6 +942,9 @@ export default {
         if (!server.pingUp) add('critical', 'power_off', host, 'Does not answer ping.', 'servers')
         else if (server.telemetryEnabled && server.telemetry?.tone !== 'up') add('warning', 'sync_problem', host, 'Has stopped sending status updates.', 'servers')
         server.websites.filter(site => !site.up).forEach(site => add('critical', 'language', host, `Website ${site.url} is not responding.`, 'servers'))
+        server.dockerGroups.flatMap(group => group.checks).filter(check => check.issue).forEach(check => {
+          add(check.tone === 'down' ? 'critical' : 'warning', 'dns', check.hostname, check.issue, 'servers')
+        })
         server.virtuals.forEach(vm => {
           if (!vm.running) add('critical', 'layers', vm.name, `Virtual machine on ${host} is not running.`, 'servers')
           else if (!vm.autostart) add('warning', 'layers', vm.name, `Virtual machine on ${host} will not start automatically after a reboot.`, 'servers')
@@ -1689,6 +1721,73 @@ export default {
       const days = Math.floor(hours / 24)
       const remHours = hours % 24
       return remHours ? `${days}d ${remHours}h` : `${days}d`
+    },
+
+    buildDockerGroups (machine) {
+      const row = this.status?.[machine.hostname]?.docker
+      const report = this.parseJson(row?.val)
+      const age = this.minutesSince(row?.ts)
+      const reports = new Map((report?.checks || []).map(check => [check.id || check.selector, check]))
+
+      return (machine.docker_groups || []).map(group => {
+        const checks = group.checks.map(config => {
+          const check = reports.get(config.id) || reports.get(config.selector)
+          return this.buildDockerCheck(machine.hostname, config, check, report?.available, age)
+        })
+        const byService = new Map(checks.map(check => [check.service, check]))
+        checks.forEach(check => {
+          check.dependencies = check.dependencies.map(service => `${service} (${byService.get(service).label.toLowerCase()})`)
+        })
+
+        const running = checks.filter(check => check.tone === 'up').length
+        return {
+          key: `${machine.hostname}:${group.id}`,
+          hostname: machine.hostname,
+          name: group.name,
+          checks,
+          running,
+          tone: checks.some(check => check.tone === 'down') ? 'down' : running === checks.length ? 'up' : 'lag'
+        }
+      })
+    },
+
+    buildDockerCheck (hostname, config, check, available, age) {
+      const name = config.service
+      const resource = `Docker service ${name}`
+      let label = 'WAITING'
+      let tone = 'lag'
+      let issue = `${resource} has no status report yet.`
+
+      if (age !== null && age >= 120) {
+        label = 'STALE'
+        issue = `${resource} has stale status telemetry.`
+      } else if (available === false) {
+        label = 'UNAVAILABLE'
+        issue = `Docker status is unavailable for ${name}.`
+      } else if (check?.state === 'running') {
+        label = 'RUNNING'
+        tone = 'up'
+        issue = ''
+      } else if (check?.state === 'starting') {
+        label = 'STARTING'
+        issue = ''
+      } else if (check?.state && check.state !== 'unknown') {
+        label = check.state.toUpperCase()
+        tone = 'down'
+        issue = check.state === 'missing' ? `${resource} is missing.` : `${resource} is ${check.state}.`
+      }
+
+      return {
+        key: `${hostname}:${config.id}`,
+        hostname,
+        name,
+        service: config.service,
+        dependencies: config.depends_on || [],
+        label,
+        tone,
+        issue,
+        tooltip: `${check?.name || config.selector} · Last report: ${this.formatAge(age)}`
+      }
     },
 
     telemetryStatus (statusMap, includeDisk = false) {
